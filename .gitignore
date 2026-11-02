@@ -1,10 +1,38 @@
-.venv/
+# Python cache files
 __pycache__/
 *.py[cod]
+
+# Virtual environments
+.venv/
+.venv313/
+venv/
+
+# Environment variables and secrets
 .env
+.env.*
+
+# Database
 db.sqlite3
-.pytest_cache/
-.idea/
-.vscode/
+
+# Static and uploaded files
+staticfiles/
 media/
+
+# ChromaDB vector database
 chroma/
+chroma_db/
+
+# Machine learning model files
+*.pt
+*.pth
+*.h5
+*.onnx
+
+# IDE settings
+.vscode/
+.idea/
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+htmlcov/
