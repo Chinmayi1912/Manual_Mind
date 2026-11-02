@@ -1,3 +1,7 @@
+from ai_rag.service import answer_question
+from pathlib import Path
+
+from ai_rag.ingest import ingest_manual
 from django.contrib.auth import authenticate, login
 from django.contrib.auth.models import User
 from django.shortcuts import get_object_or_404
@@ -9,7 +13,13 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Machine, QuestionHistory, UserProfile
+from .models import (
+    Machine,
+    Manual,
+    QuestionHistory,
+    SourceReference,
+    UserProfile,
+)
 from .permissions import IsAdministrator, IsEngineer, IsSupervisor
 from .serializers import (
     MachineSerializer,
@@ -73,6 +83,27 @@ class ManualUploadView(APIView):
         serializer.is_valid(raise_exception=True)
         manual = serializer.save()
 
+        try:
+            ingest_manual(
+                pdf_path=manual.file.path,
+                machine_id=manual.machine.machine_id,
+                document_id=manual.document_id,
+                document_name=Path(manual.file.name).name,
+                revision=manual.revision,
+            )
+            manual.index_status = manual.IndexStatus.INDEXED
+            manual.save(update_fields=["index_status"])
+        except Exception:
+            manual.index_status = manual.IndexStatus.FAILED
+            manual.save(update_fields=["index_status"])
+            return Response(
+                {
+                    "detail": "Manual was saved, but indexing failed.",
+                    "manual_id": manual.id,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         return Response(
             ManualUploadSerializer(manual).data,
             status=status.HTTP_201_CREATED,
@@ -98,9 +129,39 @@ class QuestionCreateView(APIView):
             machine_id=machine_id,
         )
 
-        answer = (
+        try:
+            result = answer_question(
+                question=question,
+                machine_id=machine_id,
+            )
+        except Exception:
+            result = {
+                "status": "GENERATION_UNAVAILABLE",
+                "answer": (
+                    "AI answer generation is temporarily unavailable. "
+                    "Please try again."
+                ),
+                "sources": [],
+            }
+
+        allowed_statuses = {
+            QuestionHistory.Status.ANSWERED,
+            QuestionHistory.Status.INSUFFICIENT_EVIDENCE,
+            QuestionHistory.Status.GENERATION_UNAVAILABLE,
+        }
+
+        result_status = result.get(
+            "status",
+            QuestionHistory.Status.INSUFFICIENT_EVIDENCE,
+        )
+
+        if result_status not in allowed_statuses:
+            result_status = QuestionHistory.Status.INSUFFICIENT_EVIDENCE
+
+        answer = result.get(
+            "answer",
             "The available manuals do not contain enough information "
-            "to answer this question."
+            "to answer this question.",
         )
 
         history = QuestionHistory.objects.create(
@@ -108,18 +169,64 @@ class QuestionCreateView(APIView):
             machine=machine,
             question=question,
             answer=answer,
-            status=QuestionHistory.Status.INSUFFICIENT_EVIDENCE,
+            status=result_status,
         )
+
+        response_sources = []
+
+        for source in result.get("sources", []):
+            document_id = source.get("document_id")
+            page_number = source.get("page_number")
+
+            if not document_id or not page_number:
+                continue
+
+            manual = Manual.objects.filter(
+                machine=machine,
+                document_id=document_id,
+            ).first()
+
+            if manual is None:
+                continue
+
+            source_url = source.get("source_url") or (
+                f"{manual.file.url}#page={page_number}"
+            )
+
+            SourceReference.objects.create(
+                question=history,
+                manual=manual,
+                revision=source.get("revision", manual.revision),
+                page_number=page_number,
+                supporting_passage=source.get(
+                    "supporting_passage",
+                    "",
+                ),
+                source_url=source_url,
+            )
+
+            response_sources.append(
+                {
+                    "document_id": manual.document_id,
+                    "document_name": Path(manual.file.name).name,
+                    "revision": source.get("revision", manual.revision),
+                    "page_number": page_number,
+                    "supporting_passage": source.get(
+                        "supporting_passage",
+                        "",
+                    ),
+                    "source_url": source_url,
+                }
+            )
 
         return Response(
             {
-                "status": history.status,
-                "answer": history.answer,
-                "sources": [],
+                "status": result_status,
+                "answer": answer,
+                "sources": response_sources,
             },
             status=status.HTTP_201_CREATED,
         )
-
 
 class MyHistoryView(APIView):
     permission_classes = [IsEngineer]

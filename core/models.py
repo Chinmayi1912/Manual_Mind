@@ -60,15 +60,15 @@ class Manual(models.Model):
 
 class QuestionHistory(models.Model):
     class Status(models.TextChoices):
-     ANSWERED = "ANSWERED", "Answered"
-     INSUFFICIENT_EVIDENCE = (
-         "INSUFFICIENT_EVIDENCE",
-         "Insufficient evidence",
-    )
-    GENERATION_UNAVAILABLE = (
-        "GENERATION_UNAVAILABLE",
-        "Generation unavailable",
-    )
+        ANSWERED = "ANSWERED", "Answered"
+        INSUFFICIENT_EVIDENCE = (
+            "INSUFFICIENT_EVIDENCE",
+            "Insufficient evidence",
+        )
+        GENERATION_UNAVAILABLE = (
+            "GENERATION_UNAVAILABLE",
+            "Generation unavailable",
+        )
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -87,7 +87,6 @@ class QuestionHistory(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.machine.machine_id}"
-
 
 class SourceReference(models.Model):
     question = models.ForeignKey(
